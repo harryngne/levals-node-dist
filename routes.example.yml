@@ -1,0 +1,78 @@
+# routes.example.yml — Quy tắc kiểm toán (Audit/Block) & Danh sách trắng (Whitelist) cho levals-node.
+# Sao chép thành /etc/levals-node/routes.yml (hoặc cấu hình trực tiếp từ xa trên Panel Levals).
+#
+# Thứ tự ưu tiên xử lý:
+#   1. whitelist — Ưu tiên CAO NHẤT: nếu khớp, cho phép đi qua ngay (bỏ qua mọi quy tắc kiểm toán/chặn).
+#   2. settings  — Chặn toàn cục (QUIC UDP:443, BitTorrent, dải IP mạng nội bộ chống SSRF).
+#   3. block     — Quy tắc kiểm toán & chặn chi tiết theo domain, keyword, biểu thức chính quy (regex) hoặc IP/CIDR.
+
+settings:
+  # Chặn giao thức QUIC (UDP 443) — ép trình duyệt chuyển về TCP/TLS.
+  block_quic: true
+
+  # Chặn giao thức BitTorrent / Torrent tracker / peer-exchange.
+  block_bt: true
+
+  # Chặn truy cập mạng nội bộ (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8, ::1).
+  block_private: true
+
+  # Nhận diện lưu lượng (TLS SNI / HTTP Host / QUIC SNI / BitTorrent DPI trên mọi cổng).
+  sniffing: true
+
+# ─── Danh sách trắng (Whitelist — bỏ qua kiểm toán/chặn) ───
+whitelist:
+  - type: domain
+    values:
+      - dl.google.com
+      - updates.cdn-apple.com
+  # Hỗ trợ cả keyword, regex và ip/CIDR trong whitelist:
+  # - type: regex
+  #   values:
+  #     - '(^|\.)trusted-partner\.example\.com$'
+  # - type: ip
+  #   values:
+  #     - "8.8.8.8/32"
+
+# ─── Quy tắc kiểm toán & chặn (Audit / Block Rules) ───
+block:
+  # 1) Chặn theo tên miền (khớp chính xác tên miền và mọi tên miền con)
+  - type: domain
+    values:
+      - ads.google.com
+      - pagead2.googlesyndication.com
+      - googleads.g.doubleclick.net
+      - ad.doubleclick.net
+      - adservice.google.com
+      - adservice.google.com.vn
+      - click.googleanalytics.com
+      - ads.facebook.com
+      - an.facebook.com
+      - pixel.facebook.com
+      - ads.yahoo.com
+      - analytics.google.com
+      - tracking.mixpanel.com
+      - piwik.pro
+      - crashlogs.whatsapp.net
+      - ads-api.twitter.com
+      - static.ads-twitter.com
+      - ads.pubmatic.com
+      - adsserver.yadro.ru
+
+  # 2) Chặn theo từ khoá (keyword)
+  - type: keyword
+    values:
+      - torrent
+      - tracker
+      - announce
+      - peer-exchange
+      - seed-peer
+
+  # 3) Chặn bằng biểu thức chính quy biên dịch sẵn (regex — tốc độ O(n))
+  - type: regex
+    values:
+      - '(^|\.)(xmrig|minexmr|nanopool|ethermine|2miners|f2pool)\.'
+      - '(^|\.)speedtest-spam\.example\.(com|net)$'
+
+  # 4) Chặn theo IP hoặc dải CIDR
+  - type: ip
+    values: []
