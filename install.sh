@@ -446,16 +446,43 @@ dl(){
   mv -f "$2.new" "$2"
 }
 
+verify_bin_sha256(){
+  local file="$1" asset="$2" sums_url="$3"
+  command -v sha256sum >/dev/null 2>&1 || return 0
+  local actual exp=""
+  actual="$(sha256sum "$file" | awk '{print $1}')"
+  if [ -n "${LEVALS_BIN_SHA256:-}" ]; then
+    exp="${LEVALS_BIN_SHA256,,}"
+  elif curl -fsSL --retry 2 -o "${file}.sums" "$sums_url" 2>/dev/null; then
+    exp="$(awk -v a="$asset" '$2 == a || $2 == "*"a {print tolower($1); exit}' "${file}.sums")"
+    rm -f "${file}.sums"
+  fi
+  if [ -n "$exp" ]; then
+    if [ "$actual" != "$exp" ]; then
+      rm -f "$file"
+      err "SHA-256 mismatch for $asset (expected $exp, got $actual)"
+    fi
+    ok "SHA-256 verified: ${actual:0:16}…"
+  elif [ "${LEVALS_REQUIRE_SHA256:-0}" = "1" ]; then
+    rm -f "$file"
+    err "Missing SHA256SUMS for $asset while LEVALS_REQUIRE_SHA256=1"
+  fi
+}
+
 info "$(_im dl_node)"
 mkdir -p "$LIB" "$GEO" "$CFG"
-dl "$BASE/levals-node-linux-$NARCH" /usr/local/bin/levals-node
-chmod +x /usr/local/bin/levals-node
+chmod 700 "$CFG" 2>/dev/null || true
+dl "$BASE/levals-node-linux-$NARCH" /usr/local/bin/levals-node.tmp
+verify_bin_sha256 /usr/local/bin/levals-node.tmp "levals-node-linux-$NARCH" "$BASE/SHA256SUMS"
+chmod 755 /usr/local/bin/levals-node.tmp
+mv -f /usr/local/bin/levals-node.tmp /usr/local/bin/levals-node
 ok "levals-node $(/usr/local/bin/levals-node --version 2>/dev/null | awk '{print $2}')"
 
 # ── Configuration (supports both zero-touch flags/env AND template-first XrayR workflow) ──
 TEMPLATE_MODE=0
 info "$(_im cfg_sec)"
 if [ ! -f "$CFG/config.yml" ] || [ "$FORCE_WRITE_CFG" = "1" ]; then
+  umask 077
   if [ -n "${API_HOST:-}" ] && [ -n "${API_KEY:-}" ] && { [ -n "${NODE_ID:-}" ] || [ -n "${MACHINE_ID:-}" ]; } && [ -n "${LEVALS_KEY:-}" ]; then
     KIND="${SERVER_TYPE:-levals}"
     if [ -n "${MACHINE_ID:-}" ]; then
@@ -613,6 +640,7 @@ YML
 else
   ok "$(_im cfg_kept) $CFG/config.yml"
 fi
+chmod 600 "$CFG/config.yml" 2>/dev/null || true
 
 # ── Default DNS & Routes ──
 info "$(_im dns_routes_sec)"
@@ -707,6 +735,9 @@ ${ACME_STAGING:+Environment=LEVALS_ACME_STAGING=1}
 Restart=always
 RestartSec=5
 LimitNOFILE=1048576
+UMask=0077
+PrivateTmp=true
+ProtectHome=true
 
 [Install]
 WantedBy=multi-user.target
