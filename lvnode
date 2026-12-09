@@ -3,7 +3,7 @@
 set -uo pipefail
 trap 'exit 0' HUP INT TERM PIPE
 
-LVNODE_VER="3.0.3"
+LVNODE_VER="3.0.4"
 BIN="/usr/local/bin/levals-node"
 RAW_BASE="https://raw.githubusercontent.com/harryngne/levals-node-dist/main"
 REL_BASE="https://github.com/harryngne/levals-node-dist/releases"
@@ -1395,11 +1395,32 @@ verify_bin_sha256(){
 cmd_update(){
   need_root
   local req_ver="${1:-}"
-  local narch url sums_url tag asset
+  local clean_req="${req_ver#v}"
+
+  # Chia sẻ cùng khoá liên tiến trình với Native Rust FleetOTA™ v2 (/run/levals-node-ota.lock)
+  # để nhiều instance trên cùng 1 IP VPS không bao giờ tải trùng hoặc ghi đè chéo binary tạm.
+  local lock_file="/run/levals-node-ota.lock"
+  [ -d /run ] || lock_file="/tmp/levals-node-ota.lock"
+  if command -v flock >/dev/null 2>&1 && [ "${LEVALS_OTA_LOCKED:-0}" != "1" ]; then
+    LEVALS_OTA_LOCKED=1 flock -w 240 "$lock_file" "$0" update ${req_ver:+"$req_ver"}
+    return $?
+  fi
+
+  # Nếu một instance khác trên cùng VPS vừa cập nhật xong trong lúc chờ khoá -> không tải lại.
+  if [ -n "$clean_req" ] && [ -x "$BIN" ]; then
+    local cur_bin_ver=""
+    cur_bin_ver="$(LEVALS_NO_REAP=1 "$BIN" --version 2>/dev/null | awk '{print $NF}' | sed 's/^v//')" || cur_bin_ver=""
+    if [ -n "$cur_bin_ver" ] && [ "$cur_bin_ver" = "$clean_req" ]; then
+      ok "$(_m updated_binary) v${cur_bin_ver} (shared VPS binary already up-to-date)"
+      return 0
+    fi
+  fi
+
+  local narch url sums_url tag asset tmp_bin tmp_lv
   narch="$(detect_arch)"
   asset="levals-node-linux-$narch"
   if [ -n "$req_ver" ]; then
-    tag="v${req_ver#v}"
+    tag="v${clean_req}"
     url="$REL_BASE/download/$tag/$asset"
     sums_url="$REL_BASE/download/$tag/SHA256SUMS"
     info "$(_m downloading_ver) $tag ($narch)…"
@@ -1410,22 +1431,24 @@ cmd_update(){
   fi
 
   mkdir -p /usr/local/bin
-  curl -fL --retry 3 -o "$BIN.new" "$url" || die "$(_m dl_fail) ($url)"
-  [ -s "$BIN.new" ] || die "$(_m dl_empty)"
-  verify_bin_sha256 "$BIN.new" "$asset" "$sums_url"
-  chmod 755 "$BIN.new"
-  mv -f "$BIN.new" "$BIN"
+  tmp_bin="${BIN}.new.$$"
+  curl -fL --retry 3 -o "$tmp_bin" "$url" || { rm -f "$tmp_bin"; die "$(_m dl_fail) ($url)"; }
+  [ -s "$tmp_bin" ] || { rm -f "$tmp_bin"; die "$(_m dl_empty)"; }
+  verify_bin_sha256 "$tmp_bin" "$asset" "$sums_url"
+  chmod 755 "$tmp_bin"
+  mv -f "$tmp_bin" "$BIN"
   local ver_out=""
   ver_out="$(LEVALS_NO_REAP=1 "$BIN" --version 2>/dev/null)" || ver_out="OK"
   ok "$(_m updated_binary) ${ver_out:-OK}"
 
   # Also auto-update lvnode script to latest (if downloadable)
-  if curl -fsSL --retry 2 -o /usr/local/bin/lvnode.new "$RAW_BASE/lvnode?$(date +%s)" 2>/dev/null && head -n1 /usr/local/bin/lvnode.new | grep -q '^#!/bin/bash'; then
-    chmod +x /usr/local/bin/lvnode.new
-    mv -f /usr/local/bin/lvnode.new /usr/local/bin/lvnode
+  tmp_lv="/usr/local/bin/lvnode.new.$$"
+  if curl -fsSL --retry 2 -o "$tmp_lv" "$RAW_BASE/lvnode?$(date +%s)" 2>/dev/null && head -n1 "$tmp_lv" | grep -q '^#!/bin/bash'; then
+    chmod +x "$tmp_lv"
+    mv -f "$tmp_lv" /usr/local/bin/lvnode
     ok "$(_m synced_lvnode)"
   else
-    rm -f /usr/local/bin/lvnode.new
+    rm -f "$tmp_lv"
   fi
 
   tune_network_sysctls
